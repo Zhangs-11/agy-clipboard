@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon
+import UniformTypeIdentifiers
 
 let target = "com.google.antigravity"
 let signatureID: UInt32 = 0x41475943
@@ -7,6 +8,11 @@ let app = NSApplication.shared
 let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 var registrations: [EventHotKeyRef] = []
 var owner: pid_t = 0
+func isImage(_ board: NSPasteboard) -> Bool {
+    (board.types ?? []).contains { type in
+        type == .png || type == .tiff || UTType(type.rawValue)?.conforms(to: .image) == true
+    }
+}
 let stateURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/io.github.zhangs-11.AGYClipboard.status")
 var lastState = ""
 
@@ -44,9 +50,13 @@ func syncKeys() {
         show("需要辅助功能权限")
         return
     }
-    if pid == owner && pid != 0 { return }
+    guard pid != 0 else {
+        releaseKeys()
+        show("等待切换到 Antigravity")
+        return
+    }
+    if pid == owner { return }
     releaseKeys()
-    guard pid != 0 else { show("等待切换到 Antigravity"); return }
     let targetApp = AXUIElementCreateApplication(pid)
     AXUIElementSetAttributeValue(targetApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     for (code, modifier) in [(kVK_ANSI_C, cmdKey), (kVK_ANSI_V, cmdKey), (kVK_ANSI_V, controlKey)] {
@@ -61,6 +71,20 @@ func syncKeys() {
     }
     owner = pid
     show("已启用 ⌘C、⌘V 和 Control V")
+}
+
+// macOS 的 Help 键对应扩展键盘的 Insert。让 AGY 自行读取系统剪贴板。
+func pasteImage(into pid: pid_t) {
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Help), keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Help), keyDown: false) else {
+        show("无法创建图片粘贴按键")
+        return
+    }
+    down.flags = .maskShift
+    up.flags = .maskShift
+    down.postToPid(pid)
+    up.postToPid(pid)
+    show("已向 AGY 发送图片粘贴按键")
 }
 
 func perform(_ copy: Bool) {
@@ -94,8 +118,17 @@ func perform(_ copy: Bool) {
         show("请先点击聊天输入框")
         return
     }
+    let version = board.changeCount
+    if isImage(board) {
+        guard focused(), board.changeCount == version else {
+            show("焦点或剪贴板已变化")
+            return
+        }
+        pasteImage(into: pid)
+        return
+    }
     guard let text = board.string(forType: .string), !text.isEmpty else {
-        show("快捷键助手仅支持文本")
+        show("剪贴板没有可输入的文字")
         return
     }
     guard focused() else { show("焦点发生变化"); return }
