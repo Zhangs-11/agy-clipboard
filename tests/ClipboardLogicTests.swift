@@ -136,6 +136,48 @@ enum ClipboardLogicTestRunner {
         let oversizedGrapheme = "e" + String(repeating: "\u{0301}", count: 25) // 26 UTF-16 units in one Character
         expectEqual(chunkTextForTyping(oversizedGrapheme), nil, "single grapheme exceeding limit returns nil")
 
+        // 8. Accessibility selected text extraction (direct + UTF-16 range fallback for Copy & Cut)
+        expectEqual(
+            extractSelectedText(selectedText: "direct", value: "ignored", selectedRangeLocation: 0, selectedRangeLength: 2),
+            "direct",
+            "direct AX selected text takes precedence"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: "", value: "hello world", selectedRangeLocation: 6, selectedRangeLength: 5),
+            "world",
+            "empty direct selected text falls back to UTF-16 range slice"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "😀你好世界", selectedRangeLocation: 2, selectedRangeLength: 2),
+            "你好",
+            "UTF-16 range handles leading emoji surrogate pair offsets accurately"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "😀你好", selectedRangeLocation: 0, selectedRangeLength: 2),
+            "😀",
+            "UTF-16 range extracts full emoji surrogate pair"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "😀你好", selectedRangeLocation: 0, selectedRangeLength: 1),
+            nil,
+            "invalid half-surrogate UTF-16 slice returns nil safely"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "abc", selectedRangeLocation: 1, selectedRangeLength: 0),
+            nil,
+            "zero-length range returns nil"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "abc", selectedRangeLocation: 2, selectedRangeLength: 5),
+            nil,
+            "out-of-bounds range returns nil safely"
+        )
+        expectEqual(
+            extractSelectedText(selectedText: nil, value: "abc", selectedRangeLocation: -1, selectedRangeLength: 2),
+            nil,
+            "negative location returns nil safely"
+        )
+
         print("Summary: \(passedCount) passed, \(failedCount) failed")
         if failedCount > 0 {
             exit(1)

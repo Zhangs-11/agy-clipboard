@@ -5,9 +5,25 @@ import UniformTypeIdentifiers
 private let targetBundleID = "com.google.antigravity"
 private let signatureID: UInt32 = 0x41475943
 private let hotKeyIDCopy: UInt32 = UInt32(kVK_ANSI_C)
+private let hotKeyIDCut: UInt32 = UInt32(kVK_ANSI_X)
 private let hotKeyIDCmdV: UInt32 = UInt32(kVK_ANSI_V)
 private let hotKeyIDCtrlV: UInt32 = UInt32(kVK_ANSI_V) | 256
 private let chunkIntervalSeconds: TimeInterval = 0.005
+private let passThroughReregisterDelay: TimeInterval = 0.06
+
+private enum ClipboardCommand {
+    case copy
+    case cut
+    case pasteCmdV
+    case pasteCtrlV
+}
+
+private struct HotKeyEntry {
+    let id: UInt32
+    let code: Int
+    let carbonModifier: Int
+    let ref: EventHotKeyRef
+}
 
 private final class ClipboardController: NSObject, NSApplicationDelegate {
     private let app = NSApplication.shared
@@ -22,7 +38,7 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
     private let stateURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Caches/io.github.zhangs-11.AGYClipboard.status")
 
-    private var registrations: [EventHotKeyRef] = []
+    private var registrations: [HotKeyEntry] = []
     private var ownerPID: pid_t = 0
     private var lastState = ""
     private var paused = false
@@ -122,7 +138,18 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
                     return OSStatus(eventNotHandledErr)
                 }
                 let controller = Unmanaged<ClipboardController>.fromOpaque(userData).takeUnretainedValue()
-                controller.perform(copy: id.id == hotKeyIDCopy)
+                switch id.id {
+                case hotKeyIDCopy:
+                    controller.perform(.copy)
+                case hotKeyIDCut:
+                    controller.perform(.cut)
+                case hotKeyIDCmdV:
+                    controller.perform(.pasteCmdV)
+                case hotKeyIDCtrlV:
+                    controller.perform(.pasteCtrlV)
+                default:
+                    return OSStatus(eventNotHandledErr)
+                }
                 return noErr
             },
             1,
@@ -156,6 +183,39 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
         return (value as! AXUIElement)
     }
 
+    private func readSelectedRange(_ item: AXUIElement) -> CFRange? {
+        guard let raw = axAttribute(item, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(raw) == AXValueGetTypeID() else {
+            return nil
+        }
+        let axValue = raw as! AXValue
+        guard AXValueGetType(axValue) == .cfRange else { return nil }
+        var range = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    private func readSelectedText(_ item: AXUIElement) -> String? {
+        let direct = axAttribute(item, kAXSelectedTextAttribute) as? String
+        if let direct, !direct.isEmpty {
+            return direct
+        }
+        let value = axAttribute(item, kAXValueAttribute) as? String
+        let range = readSelectedRange(item)
+        return extractSelectedText(
+            selectedText: direct,
+            value: value,
+            selectedRangeLocation: range?.location,
+            selectedRangeLength: range?.length
+        )
+    }
+
+    private func isEditableField(_ item: AXUIElement) -> Bool {
+        let role = axAttribute(item, kAXRoleAttribute) as? String
+        let editable = axAttribute(item, "AXEditable") as? Bool == true
+        return role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole || editable
+    }
+
     private func foregroundAntigravityPID() -> pid_t {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.bundleIdentifier == targetBundleID else {
@@ -181,11 +241,26 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
     }
 
     private func releaseKeys() {
-        for ref in registrations {
-            UnregisterEventHotKey(ref)
+        for entry in registrations {
+            UnregisterEventHotKey(entry.ref)
         }
         registrations.removeAll()
         ownerPID = 0
+    }
+
+    @discardableResult
+    private func registerSingleHotKey(code: Int, carbonModifier: Int, hotKeyID: UInt32) -> Bool {
+        if registrations.contains(where: { $0.id == hotKeyID }) {
+            return true
+        }
+        var ref: EventHotKeyRef?
+        let id = EventHotKeyID(signature: signatureID, id: hotKeyID)
+        guard RegisterEventHotKey(UInt32(code), UInt32(carbonModifier), id, GetApplicationEventTarget(), 0, &ref) == noErr,
+              let ref else {
+            return false
+        }
+        registrations.append(HotKeyEntry(id: hotKeyID, code: code, carbonModifier: carbonModifier, ref: ref))
+        return true
     }
 
     private func cancelOngoingPaste() {
@@ -227,40 +302,68 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
 
         let bindings: [(Int, Int, UInt32)] = [
             (kVK_ANSI_C, cmdKey, hotKeyIDCopy),
+            (kVK_ANSI_X, cmdKey, hotKeyIDCut),
             (kVK_ANSI_V, cmdKey, hotKeyIDCmdV),
             (kVK_ANSI_V, controlKey, hotKeyIDCtrlV),
         ]
         for (code, modifier, hotKeyNumber) in bindings {
-            var ref: EventHotKeyRef?
-            let id = EventHotKeyID(signature: signatureID, id: hotKeyNumber)
-            guard RegisterEventHotKey(UInt32(code), UInt32(modifier), id, GetApplicationEventTarget(), 0, &ref) == noErr,
-                  let ref else {
+            guard registerSingleHotKey(code: code, carbonModifier: modifier, hotKeyID: hotKeyNumber) else {
                 releaseKeys()
                 show("快捷键注册失败")
                 return
             }
-            registrations.append(ref)
         }
         ownerPID = pid
-        show("已启用 ⌘C、⌘V 和 Control V")
+        show("已启用 ⌘C、⌘X、⌘V 和 Control+V")
     }
 
     private func makeEventSource() -> CGEventSource? {
         CGEventSource(stateID: .privateState)
     }
 
+    private func postKeyStroke(code: CGKeyCode, flags: CGEventFlags, to pid: pid_t) -> Bool {
+        let source = makeEventSource()
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else {
+            return false
+        }
+        down.flags = flags
+        up.flags = flags
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
+    }
+
+    /// Temporarily releases a single registered hotkey and forwards the native shortcut
+    /// directly to Antigravity (e.g., terminal paste, editor line copy/cut, password fields).
+    private func passThrough(hotKeyID: UInt32, cgFlags: CGEventFlags, to pid: pid_t) {
+        guard let index = registrations.firstIndex(where: { $0.id == hotKeyID }) else { return }
+        let entry = registrations.remove(at: index)
+        UnregisterEventHotKey(entry.ref)
+        _ = postKeyStroke(code: CGKeyCode(entry.code), flags: cgFlags, to: pid)
+
+        let expectedPID = pid
+        DispatchQueue.main.asyncAfter(deadline: .now() + passThroughReregisterDelay) { [weak self] in
+            guard let self,
+                  !self.paused,
+                  self.ownerPID == expectedPID,
+                  self.foregroundAntigravityPID() == expectedPID else {
+                return
+            }
+            _ = self.registerSingleHotKey(
+                code: entry.code,
+                carbonModifier: entry.carbonModifier,
+                hotKeyID: entry.id
+            )
+        }
+    }
+
     // macOS 的 Help 键对应扩展键盘的 Insert。让 AGY 自行读取系统剪贴板。
     private func pasteImage(into pid: pid_t) {
-        let source = makeEventSource()
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Help), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Help), keyDown: false) else {
+        guard postKeyStroke(code: CGKeyCode(kVK_Help), flags: .maskShift, to: pid) else {
             show("无法创建图片粘贴按键")
             return
         }
-        down.flags = .maskShift
-        up.flags = .maskShift
-        down.postToPid(pid)
-        up.postToPid(pid)
         show("已向 AGY 发送图片粘贴按键")
     }
 
@@ -271,12 +374,13 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
         return decidePasteAction(types: types, fileURLs: fileURLs, plainText: plainText)
     }
 
-    private func perform(copy: Bool) {
+    private func perform(_ command: ClipboardCommand) {
         guard !paused else { return }
         let pid = foregroundAntigravityPID()
         guard pid != 0, pid == ownerPID else { return }
 
-        if !copy && isPasting {
+        let isPaste = (command == .pasteCmdV || command == .pasteCtrlV)
+        if isPaste && isPasting {
             show("正在输入文本，请稍候")
             return
         }
@@ -284,9 +388,30 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.4)
         guard let field = axElement(root, kAXFocusedUIElementAttribute),
-              let window = axElement(root, kAXFocusedWindowAttribute),
-              axAttribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else {
-            show("未找到可用焦点")
+              let window = axElement(root, kAXFocusedWindowAttribute) else {
+            if command == .pasteCmdV {
+                passThrough(hotKeyID: hotKeyIDCmdV, cgFlags: .maskCommand, to: pid)
+                show("未找到文本框焦点，已透传原生 ⌘V")
+            } else if command == .copy {
+                passThrough(hotKeyID: hotKeyIDCopy, cgFlags: .maskCommand, to: pid)
+                show("未找到文本焦点，已透传原生 ⌘C")
+            } else if command == .cut {
+                passThrough(hotKeyID: hotKeyIDCut, cgFlags: .maskCommand, to: pid)
+                show("未找到文本焦点，已透传原生 ⌘X")
+            } else {
+                show("未找到可用焦点")
+            }
+            return
+        }
+
+        // Never inspect or extract text from password / secure text fields.
+        if axAttribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole {
+            if command == .pasteCmdV {
+                passThrough(hotKeyID: hotKeyIDCmdV, cgFlags: .maskCommand, to: pid)
+                show("密码框已透传原生 ⌘V")
+            } else {
+                show("密码框已保护，跳过接管")
+            }
             return
         }
 
@@ -301,108 +426,170 @@ private final class ClipboardController: NSObject, NSApplicationDelegate {
         }
 
         let board = NSPasteboard.general
-        if copy {
+        switch command {
+        case .copy:
             cancelOngoingPaste()
-            guard let selected = axAttribute(field, kAXSelectedTextAttribute) as? String,
-                  !selected.isEmpty,
-                  isStillFocused() else {
-                show("未取得所选文本")
+            guard let selected = readSelectedText(field), isStillFocused() else {
+                passThrough(hotKeyID: hotKeyIDCopy, cgFlags: .maskCommand, to: pid)
+                show("未检测到选区，已透传原生 ⌘C")
                 return
             }
             board.clearContents()
             show(board.setString(selected, forType: .string) ? "已复制文本" : "复制失败")
             return
-        }
 
-        let role = axAttribute(field, kAXRoleAttribute) as? String
-        let editable = axAttribute(field, "AXEditable") as? Bool == true
-        guard role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole || editable else {
-            show("请先点击聊天输入框")
-            return
-        }
-
-        let version = board.changeCount
-        let action = readPasteboardAction(board)
-        switch action {
-        case .unsupportedFile:
-            show("不支持直接粘贴普通文件")
-            return
-        case .empty:
-            show("剪贴板没有可输入的文字或图片")
-            return
-        case .pasteImage:
-            guard isStillFocused(), board.changeCount == version else {
-                show("焦点或剪贴板已变化")
+        case .cut:
+            cancelOngoingPaste()
+            guard isEditableField(field) else {
+                passThrough(hotKeyID: hotKeyIDCut, cgFlags: .maskCommand, to: pid)
+                show("非输入框焦点，已透传原生 ⌘X")
                 return
             }
-            pasteImage(into: pid)
-            return
-        case .pasteText(let input):
-            guard isStillFocused() else {
-                show("焦点发生变化")
+            guard let selected = readSelectedText(field), isStillFocused() else {
+                passThrough(hotKeyID: hotKeyIDCut, cgFlags: .maskCommand, to: pid)
+                show("未检测到选区，已透传原生 ⌘X")
                 return
             }
-            guard let chunks = chunkTextForTyping(input) else {
-                show("字符长度超出限制")
-                return
-            }
-            guard !chunks.isEmpty else {
-                show("剪贴板没有可输入的文字")
-                return
-            }
-
             let before = axAttribute(field, kAXValueAttribute) as? String
-            pasteGeneration &+= 1
-            let generation = pasteGeneration
-            isPasting = true
-            show("正在输入文本")
-
-            let source = makeEventSource()
-            // 异步分批发送 Unicode 文本，保持菜单栏响应，且换行不模拟回车键。
-            func sendBatch(at index: Int) {
-                guard generation == self.pasteGeneration else { return }
+            board.clearContents()
+            guard board.setString(selected, forType: .string) else {
+                show("剪切失败：无法写入剪贴板")
+                return
+            }
+            guard isStillFocused() else {
+                show("已复制到剪贴板，焦点变化未删除原文本")
+                return
+            }
+            guard postKeyStroke(code: CGKeyCode(kVK_Delete), flags: [], to: pid) else {
+                show("已复制到剪贴板，无法发送删除按键")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard isStillFocused() else {
-                    self.isPasting = false
-                    self.show("焦点变化，已停止输入")
+                    self.show("已复制到剪贴板，焦点变化未能确认删除")
                     return
                 }
-
-                if index >= chunks.count {
-                    self.isPasting = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        guard generation == self.pasteGeneration else { return }
-                        guard isStillFocused(),
-                              let after = self.axAttribute(field, kAXValueAttribute) as? String else {
-                            self.show("未能读取输入框结果")
-                            return
-                        }
-                        if after == before {
-                            self.show("输入框内容没有变化")
-                            return
-                        }
-                        self.show(after.contains(input) ? "输入框已包含粘贴文本" : "输入框内容变化，未匹配完整文本")
-                    }
+                guard let before else {
+                    self.show("已剪切文本")
                     return
                 }
-
-                let units = chunks[index]
-                for isDown in [true, false] {
-                    guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown) else {
-                        self.isPasting = false
-                        self.show("文本输入失败")
+                let after = self.axAttribute(field, kAXValueAttribute) as? String
+                if after != before {
+                    self.show("已剪切文本")
+                    return
+                }
+                // Fallback: if synthetic Backspace was ignored and the exact selection is still active,
+                // clear selected text via Accessibility without risking unrelated edits.
+                if self.readSelectedText(field) == selected {
+                    let status = AXUIElementSetAttributeValue(
+                        field,
+                        kAXSelectedTextAttribute as CFString,
+                        "" as CFTypeRef
+                    )
+                    if status == .success,
+                       (self.axAttribute(field, kAXValueAttribute) as? String) != before {
+                        self.show("已剪切文本")
                         return
                     }
-                    event.flags = []
-                    event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                    event.postToPid(pid)
                 }
+                self.show("已复制到剪贴板，但未能删除原文本")
+            }
+            return
 
-                DispatchQueue.main.asyncAfter(deadline: .now() + chunkIntervalSeconds) {
-                    sendBatch(at: index + 1)
+        case .pasteCmdV, .pasteCtrlV:
+            guard isEditableField(field) else {
+                if command == .pasteCmdV {
+                    passThrough(hotKeyID: hotKeyIDCmdV, cgFlags: .maskCommand, to: pid)
+                    show("非输入框焦点，已透传原生 ⌘V")
+                } else {
+                    show("请先点击聊天输入框")
                 }
+                return
             }
 
-            sendBatch(at: 0)
+            let version = board.changeCount
+            let action = readPasteboardAction(board)
+            switch action {
+            case .unsupportedFile:
+                show("不支持直接粘贴普通文件")
+                return
+            case .empty:
+                show("剪贴板没有可输入的文字或图片")
+                return
+            case .pasteImage:
+                guard isStillFocused(), board.changeCount == version else {
+                    show("焦点或剪贴板已变化")
+                    return
+                }
+                pasteImage(into: pid)
+                return
+            case .pasteText(let input):
+                guard isStillFocused() else {
+                    show("焦点发生变化")
+                    return
+                }
+                guard let chunks = chunkTextForTyping(input) else {
+                    show("字符长度超出限制")
+                    return
+                }
+                guard !chunks.isEmpty else {
+                    show("剪贴板没有可输入的文字")
+                    return
+                }
+
+                let before = axAttribute(field, kAXValueAttribute) as? String
+                pasteGeneration &+= 1
+                let generation = pasteGeneration
+                isPasting = true
+                show("正在输入文本")
+
+                let source = makeEventSource()
+                // 异步分批发送 Unicode 文本，保持菜单栏响应，且换行不模拟回车键。
+                func sendBatch(at index: Int) {
+                    guard generation == self.pasteGeneration else { return }
+                    guard isStillFocused() else {
+                        self.isPasting = false
+                        self.show("焦点变化，已停止输入")
+                        return
+                    }
+
+                    if index >= chunks.count {
+                        self.isPasting = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            guard generation == self.pasteGeneration else { return }
+                            guard isStillFocused(),
+                                  let after = self.axAttribute(field, kAXValueAttribute) as? String else {
+                                self.show("未能读取输入框结果")
+                                return
+                            }
+                            if after == before {
+                                self.show("输入框内容没有变化")
+                                return
+                            }
+                            self.show(after.contains(input) ? "输入框已包含粘贴文本" : "输入框内容变化，未匹配完整文本")
+                        }
+                        return
+                    }
+
+                    let units = chunks[index]
+                    for isDown in [true, false] {
+                        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown) else {
+                            self.isPasting = false
+                            self.show("文本输入失败")
+                            return
+                        }
+                        event.flags = []
+                        event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                        event.postToPid(pid)
+                    }
+
+                    DispatchQueue.main.asyncAfter(deadline: .now() + chunkIntervalSeconds) {
+                        sendBatch(at: index + 1)
+                    }
+                }
+
+                sendBatch(at: 0)
+            }
         }
     }
 

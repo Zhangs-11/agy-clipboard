@@ -14,6 +14,40 @@ func normalizeLineEndings(_ text: String) -> String {
         .replacingOccurrences(of: "\r", with: "\n")
 }
 
+/// Extracts currently selected text from Accessibility attributes.
+///
+/// Prefers `kAXSelectedTextAttribute`. Some Electron / Chromium editable inputs
+/// leave `kAXSelectedTextAttribute` empty while still exposing `kAXValueAttribute`
+/// and `kAXSelectedTextRangeAttribute` (a UTF-16 CFRange), so fall back to slicing
+/// `value.utf16` safely when bounds are valid.
+func extractSelectedText(
+    selectedText: String?,
+    value: String?,
+    selectedRangeLocation: Int?,
+    selectedRangeLength: Int?
+) -> String? {
+    if let direct = selectedText, !direct.isEmpty {
+        return direct
+    }
+    guard let value,
+          let location = selectedRangeLocation,
+          let length = selectedRangeLength,
+          location >= 0,
+          length > 0 else {
+        return nil
+    }
+    let utf16 = value.utf16
+    guard location <= utf16.count, length <= utf16.count - location else {
+        return nil
+    }
+    let start = utf16.index(utf16.startIndex, offsetBy: location)
+    let end = utf16.index(start, offsetBy: length)
+    guard let slice = String(utf16[start..<end]), !slice.isEmpty else {
+        return nil
+    }
+    return slice
+}
+
 private func isImageUTI(_ rawType: String) -> Bool {
     if rawType == "public.png" || rawType == "public.tiff" {
         return true
