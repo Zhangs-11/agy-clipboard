@@ -43,3 +43,6 @@ if [[ -x "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSer
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" -f "$destination" || true
 fi
 echo "已安装到 ${destination}。请双击启动，并在系统设置中允许辅助功能。"
+if [[ "$replace" -eq 1 ]]; then
+    echo "提示：覆盖升级后若辅助功能未生效，可先运行：tccutil reset Accessibility io.github.zhangs-11.AGYClipboard"
+fi
