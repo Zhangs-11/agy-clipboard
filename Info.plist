@@ -6,9 +6,10 @@
 <key>CFBundleExecutable</key><string>AGYClipboard</string>
 <key>CFBundleName</key><string>AGYClipboard</string>
 <key>CFBundleDisplayName</key><string>AGYClipboard</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAccessibilityUsageDescription</key><string>仅在 Antigravity 位于前台时处理复制和粘贴快捷键。</string>
 </dict>

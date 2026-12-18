@@ -1,0 +1,111 @@
+import Foundation
+import UniformTypeIdentifiers
+
+enum PasteAction: Equatable {
+    case pasteImage
+    case pasteText(String)
+    case unsupportedFile
+    case empty
+}
+
+func normalizeLineEndings(_ text: String) -> String {
+    text
+        .replacingOccurrences(of: "\r\n", with: "\n")
+        .replacingOccurrences(of: "\r", with: "\n")
+}
+
+private func isImageUTI(_ rawType: String) -> Bool {
+    if rawType == "public.png" || rawType == "public.tiff" {
+        return true
+    }
+    return UTType(rawType)?.conforms(to: .image) == true
+}
+
+private func isRichTextMarker(_ rawType: String) -> Bool {
+    switch rawType {
+    case "public.rtf",
+         "com.apple.flat-rtfd",
+         "com.apple.webarchive",
+         "public.html":
+        return true
+    default:
+        return false
+    }
+}
+
+private func isImageFileURL(_ url: URL) -> Bool {
+    let ext = url.pathExtension
+    guard !ext.isEmpty else { return false }
+    return UTType(filenameExtension: ext)?.conforms(to: .image) == true
+}
+
+/// Decides how a pasteboard payload should be pasted into Antigravity chat.
+///
+/// Rules:
+/// 1. File URLs copied from Finder often include a generic `public.tiff` file icon.
+///    If any copied file is not an image file, do not misclassify the icon as a screenshot.
+///    If all copied files are image files, let Antigravity handle the image paste via Shift+Insert.
+/// 2. Rich text copied from apps like Word/Pages/Keynote may include both plain text,
+///    an RTF/HTML representation, and a rendered `public.tiff` preview (without PNG/other raster types).
+///    Prefer typing the plain text in that case instead of pasting a preview image.
+/// 3. Direct screenshots and copied images (with or without mixed plain text) use `.pasteImage`.
+/// 4. Otherwise fall back to normalized plain text or `.empty`.
+func decidePasteAction(
+    types: [String],
+    fileURLs: [URL],
+    plainText: String?
+) -> PasteAction {
+    if !fileURLs.isEmpty {
+        return fileURLs.allSatisfy(isImageFileURL) ? .pasteImage : .unsupportedFile
+    }
+
+    let imageTypes = types.filter(isImageUTI)
+    let hasRichText = types.contains(where: isRichTextMarker)
+    let hasPlainText = (plainText?.isEmpty == false)
+
+    if !imageTypes.isEmpty {
+        let onlyTiffPreview = imageTypes.allSatisfy { $0 == "public.tiff" }
+        if onlyTiffPreview && hasRichText && hasPlainText, let text = plainText {
+            return .pasteText(normalizeLineEndings(text))
+        }
+        return .pasteImage
+    }
+
+    if let text = plainText, !text.isEmpty {
+        return .pasteText(normalizeLineEndings(text))
+    }
+
+    return .empty
+}
+
+/// Splits text into UTF-16 code-unit batches without breaking Swift `Character`
+/// (extended grapheme cluster) boundaries. Returns `nil` if a single character
+/// exceeds `maxSingleCharacterUnits`.
+func chunkTextForTyping(
+    _ text: String,
+    maxUTF16Units: Int = 16,
+    maxSingleCharacterUnits: Int = 20
+) -> [[UInt16]]? {
+    let normalized = normalizeLineEndings(text)
+    guard !normalized.isEmpty else { return [] }
+
+    var chunks: [[UInt16]] = []
+    var current: [UInt16] = []
+
+    for ch in normalized {
+        let units = Array(String(ch).utf16)
+        guard units.count <= maxSingleCharacterUnits else {
+            return nil
+        }
+        if !current.isEmpty && current.count + units.count > maxUTF16Units {
+            chunks.append(current)
+            current = []
+        }
+        current.append(contentsOf: units)
+    }
+
+    if !current.isEmpty {
+        chunks.append(current)
+    }
+    return chunks
+}

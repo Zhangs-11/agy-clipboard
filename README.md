@@ -1,25 +1,34 @@
 # AGY Clipboard · 修复 Mac 上 Antigravity 聊天框无法粘贴截图和文字
 
-在 Mac 上给 Google Antigravity（AGY）粘贴截图或提示词时，按 **⌘V** 没有反应？AGY Clipboard 是独立的 macOS 菜单栏助手。点击聊天输入框，按 **⌘V** 或 **Control+V** 即可粘贴。截图直接出现在附件区，无需打开文件选择框。
+在 Mac 上给 Google Antigravity（AGY）粘贴截图或提示词时，按 **⌘V** 没有反应？AGY Clipboard 是一个轻量、零外部依赖的 macOS 菜单栏助手。点击聊天输入框，按 **⌘V** 或 **Control+V** 即可粘贴截图和纯文本——截图直接进入附件区，无需打开文件选择框，也不落盘临时图片。
 
-**Google Antigravity image paste not working on Mac?** This unofficial menu bar utility pastes screenshots and plain text into local and Remote SSH chats. It sends Shift+Insert for images without opening a file picker or saving a temporary PNG.
+**Google Antigravity copy/paste or image paste not working on Mac?** This unofficial macOS menu bar utility pastes screenshots and plain text into local and Remote SSH chats. It forwards `Shift+Insert` for images without opening a file picker or saving temporary PNG files, and types plain text asynchronously without freezing the menu bar.
 
-## 什么时候用
+## 什么时候用 / When to Use
 
 | 遇到的情况 | 使用方式 |
 | --- | --- |
-| Mac 截图无法粘贴到 AGY 聊天框 | 按 Control+Shift+⌘+4 截图到剪贴板，点击聊天框，按 ⌘V，确认出现图片缩略图 |
-| 其他应用可以粘贴，只有 AGY 聊天框按 Command+V 没反应，或只能右键粘贴 | 在聊天框里点击需要插入文字的位置，按 ⌘V 或 Control+V |
-| 通过 Remote SSH 连接 Linux 服务器，想把 Mac 上复制的错误日志发给远程工作区的 Agent | 在 Mac 上启动助手，点击远程工作区里的聊天输入框，再粘贴。服务器端无需安装 |
-| 想把聊天框里选中的一段文字复制到其他应用 | 选中文字后按 ⌘C。应用需要向 macOS 辅助功能提供所选文字 |
+| Mac 截图无法粘贴到 AGY 聊天框 | 按 `Control+Shift+⌘+4` 截图到剪贴板，点击聊天框，按 `⌘V`，确认出现图片缩略图 |
+| 其他应用可以粘贴，只有 AGY 聊天框按 `⌘V` 没反应，或只能右键粘贴 | 在聊天框里点击需要插入文字的位置，按 `⌘V` 或 `Control+V` |
+| 通过 Remote SSH 连接 Linux 服务器，想把 Mac 上复制的报错日志或截图发给远程 Agent | 在 Mac 本机启动助手，点击远程工作区里的聊天输入框直接粘贴，服务器端无需安装 |
+| 想把聊天框里选中的一段文字复制到其他应用 | 选中文字后按 `⌘C`（需应用向 macOS 辅助功能提供选中文本） |
+| 临时想在 AGY 编辑器或内置终端里用原生 `⌘C`/`⌘V`/`Control+V` | 点击菜单栏 **AGY ⌘ → 暂停快捷键助手**（图标变为 **AGY ⏸**），用完再点恢复 |
 
-v1.1 检查剪贴板声明的格式。遇到图片时，助手只向当前 AGY 进程发送一次 Shift+Insert，由 AGY 读取剪贴板。你无需使用带 Insert 键的键盘。遇到图文混合内容时，AGY 决定实际粘贴的格式。纯文本仍分批以 Unicode 键盘输入。助手不会替你发送消息。
+## 工作方式与边界
 
-助手在 Antigravity 位于前台时接管这三个快捷键，可能影响同一应用中的编辑器和终端。普通文件、富文本格式和远程终端剪贴板同步不在支持范围内。需要原生快捷键时，点击菜单栏的 **AGY ⌘ → 退出快捷键助手**。
+- **图片粘贴**：检测剪贴板类型，遇到截图或图片时向当前 AGY 进程发送一次隔离修饰键状态的 `Shift+Insert`（`kVK_Help`），由 AGY 自行读取系统剪贴板，无需实体 Insert 键，也不生成临时文件。
+- **避免误判**：从 Finder 复制普通非图片文件（如 `.pdf` / `.py`）附带的图标 `.tiff` 不会被误判为截图；从 Word / Pages / Keynote 等应用复制富文本附带的 `.tiff` 预览图会优先按纯文本输入。遇到图文混合内容（含显式 PNG 等图片）时交由 AGY 决定格式。
+- **异步纯文本输入**：纯文本规范化换行后按 UTF-16 边界异步分批输入，不阻塞菜单栏且不模拟回车发送消息；输入期间连按 `⌘V` 自动防重入，切换焦点或点击暂停会立即停止。
+- **单实例保护**：重复启动时自动退出新实例，避免菜单栏出现双图标和热键冲突。
+- **不在支持范围内**：普通文件粘贴、富文本样式、远程 Linux 终端内剪贴板同步（远程终端剪贴板排查可查看 [ssh-clipboard-doctor](https://github.com/Zhangs-11/ssh-clipboard-doctor)）。
 
-## 安装与首次使用
+## 安装与首次使用 / Installation
 
-**从源码安装（推荐）**。在装有 Xcode Command Line Tools 的 Mac 上运行以下命令。缺少编译工具时，先运行 `xcode-select --install` 并完成安装。
+支持 **macOS 13.0+**（默认构建 Universal Binary，同时兼容 Apple Silicon 与 Intel Mac）。
+
+### 方式一：从源码编译安装（推荐）
+
+需安装 Xcode Command Line Tools（缺少时运行 `xcode-select --install`）：
 
 ```bash
 git clone https://github.com/Zhangs-11/agy-clipboard.git
@@ -28,25 +37,44 @@ cd agy-clipboard
 open ~/Applications/AGYClipboard.app
 ```
 
-只想编译时运行 `./build.sh`，生成的应用位于 `build/AGYClipboard.app`。安装脚本遇到同名应用会停止，更新前请先退出助手并备份旧版。
+- 仅编译不安装：运行 `./build.sh`，产物位于 `build/AGYClipboard.app`（支持 `ARCHS=arm64 ./build.sh` 仅编译单架构）。
+- 升级覆盖旧版：先从菜单栏 **退出快捷键助手**，再运行 `./install.sh --replace`（默认 `./install.sh` 遇到已有应用会拒绝覆盖以保护旧版）。
+- 运行单元测试：`bash tests/run_tests.sh`。
 
-**下载编译好的应用**。在 [Releases](https://github.com/Zhangs-11/agy-clipboard/releases) 下载 v1.1 的 ZIP 和 SHA256SUMS，放在同一目录并运行 `shasum -a 256 -c SHA256SUMS`。确认显示 OK 后解压，将应用移到个人应用程序目录并打开。下载包面向 Apple Silicon 和 macOS 26.0 及以上版本。应用采用本地临时签名，未经 Apple 公证。若 macOS 阻止启动，建议从源码编译。
+### 方式二：下载预编译 Release
 
-1. 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 AGYClipboard。此权限允许应用控制界面，请先确认你信任该程序。
-2. 打开 Antigravity 空白聊天，复制一句普通文字，点击聊天输入框，按 ⌘V 或 Control+V。
-3. 核对输入框里的实际文字。长文本输入期间请保持焦点，切换窗口可能中断输入。助手不会替你按回车发送。
+在 [Releases](https://github.com/Zhangs-11/agy-clipboard/releases) 下载 ZIP 和 `SHA256SUMS`，在同一目录校验后解压并移入 `~/Applications/`：
 
-## 排查与卸载
+```bash
+shasum -a 256 -c SHA256SUMS
+```
 
-- **快捷键没反应**。确认菜单栏有 AGY ⌘，并检查辅助功能权限。重新编译后签名可能改变。若开关已打开仍无效，请退出助手，从辅助功能列表移除旧的 AGYClipboard，再添加新应用并开启权限。
-- **提示未匹配完整文本**。辅助功能读到的内容可能与界面显示不同。先检查输入框，避免重复粘贴。
-- **重启后失效**。助手默认不随系统登录启动，重新打开 AGYClipboard 即可。
-- **卸载**。从菜单栏退出助手，在辅助功能列表移除授权，再将 AGYClipboard.app 移到废纸篓。
+> 预编译包使用本地 ad-hoc 签名，未经 Apple 公证。若 macOS 阻止首次打开，建议从源码编译。
 
-## 隐私和验证范围
+### 首次授权步骤
 
-助手在本机读取选中文字、剪贴板文本及当前输入框内容，用于复制、粘贴和检查输入结果。程序没有网络请求。它只将最近的操作状态写入 `~/Library/Caches/io.github.zhangs-11.AGYClipboard.status`，不在该文件保存文本。粘贴到聊天框的内容仍由 Antigravity 处理。
+1. 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 `AGYClipboard`（点击菜单栏 **AGY ⌘ → 辅助功能权限…** 可直达）。
+2. 打开 Antigravity 聊天框，复制一段纯文本或截图，点击输入框后按 `⌘V` 或 `Control+V`。
+3. 核对输入框里的文字或附件预览；长文本输入期间保持焦点，助手绝不会替你发送消息。
+4. 如需开机自启，可在「系统设置 → 通用 → 登录项」中手动添加 `~/Applications/AGYClipboard.app`。
 
-图片路径只检查格式并发送按键，不创建临时图片文件。粘贴内容会交给当前工作区，远程工作区可能传输附件。请在粘贴前确认目标窗口。
+## 排查与卸载 / Troubleshooting
 
-已在 Apple Silicon、macOS 26.4 和 Antigravity 2.41.2 的本机与 Remote SSH 空白聊天中验证 ⌘V 和 Control+V 粘贴 PNG。每次应只出现一个图片附件，且没有文件选择框。复制其他格式或使用不同版本时，请在发送前检查预览。菜单栏显示已发送按键只表示助手已转发操作。
+- **快捷键没反应**：确认菜单栏显示 `AGY ⌘`（非暂停状态 `AGY ⏸`）且已开启辅助功能权限。重新编译升级后本地签名会变化，若开关已打开仍无效，请退出助手，在辅助功能列表中点击减号 `-` 移除旧条目，再重新添加新 `AGYClipboard.app` 并开启权限。
+- **提示「输入框内容变化，未匹配完整文本」**：辅助功能读取值可能与界面展示存在换行或格式差异，先检查输入框内容，避免重复粘贴。
+- **卸载**：从菜单栏退出助手，在辅助功能列表移除授权，再将 `~/Applications/AGYClipboard.app` 移到废纸篓即可。
+
+## 隐私与验证范围 / Privacy & Verification
+
+- **完全离线**：无任何网络请求，不上传剪贴板内容。
+- **本地状态文件**：仅将最近状态文案写入 `~/Library/Caches/io.github.zhangs-11.AGYClipboard.status`（权限 `0600`），绝不保存剪贴板文字或图片。
+- **无临时图片**：图片路径仅转发按键事件，由 Antigravity 自行读取剪贴板；粘贴到远程工作区时附件由 Antigravity 按工作区规则处理，粘贴前请确认目标窗口。
+- **已验证环境**：已在 Apple Silicon、macOS 26.4 与 Antigravity 2.41.2 的本机和 Remote SSH 聊天中验证 `⌘V` / `Control+V` 粘贴纯文本与 PNG 截图；纯逻辑（剪贴板类型判定与 UTF-16 分片）及 Universal Binary 构建已通过自动化单测与 GitHub Actions macOS CI 校验。
+
+## 搜索关键词 / Search Keywords
+
+Google Antigravity clipboard fix, AGY copy paste not working macOS, Antigravity Cmd+V paste screenshot Mac, Antigravity Remote SSH paste image, macOS menu bar clipboard helper Swift, AGY 聊天框无法粘贴, Antigravity 无法粘贴图片截图, Mac 粘贴纯文本快捷键助手
+
+## License
+
+[MIT](LICENSE)
