@@ -39,4 +39,7 @@ if [[ "$replace" -eq 1 && ( -e "$destination" || -L "$destination" ) ]]; then
 fi
 ditto build/AGYClipboard.app "$destination"
 codesign --verify --strict "$destination"
+if [[ -x "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]]; then
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" -f "$destination" || true
+fi
 echo "已安装到 ${destination}。请双击启动，并在系统设置中允许辅助功能。"

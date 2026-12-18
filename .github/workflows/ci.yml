@@ -19,7 +19,7 @@ jobs:
       - name: Run unit tests
         run: bash tests/run_tests.sh
 
-      - name: Build universal app bundle and verify signature
+      - name: Build native app bundle and verify signature
         run: |
           bash build.sh
           test -x build/AGYClipboard.app/Contents/MacOS/AGYClipboard

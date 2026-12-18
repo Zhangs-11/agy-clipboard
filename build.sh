@@ -4,7 +4,11 @@ cd "$(dirname "$0")"
 
 app="build/AGYClipboard.app"
 min_macos="${MIN_MACOS:-13.0}"
-archs="${ARCHS:-arm64 x86_64}"
+# Default to native host architecture: ad-hoc signed universal binaries produce a
+# compound `cdhash ... or cdhash ...` requirement that macOS Accessibility TCC
+# can fail to trust on Apple Silicon. Override with ARCHS="arm64 x86_64" when
+# signing with a Developer ID certificate.
+archs="${ARCHS:-$(uname -m)}"
 sources=(ClipboardLogic.swift AGYClipboard.swift)
 
 rm -rf "$app"

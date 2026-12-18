@@ -26,7 +26,7 @@
 
 ## 安装与首次使用 / Installation
 
-支持 **macOS 13.0+**（默认构建 Universal Binary，同时兼容 Apple Silicon 与 Intel Mac）。
+支持 **macOS 13.0+**（默认按本机架构编译单架构原生二进制，兼容 Apple Silicon 与 Intel Mac；避免本地 ad-hoc 通用二进制的复合 `cdhash` 导致 macOS 辅助功能无法授权）。
 
 ### 方式一：从源码编译安装（推荐）
 
@@ -39,7 +39,7 @@ cd agy-clipboard
 open ~/Applications/AGYClipboard.app
 ```
 
-- 仅编译不安装：运行 `./build.sh`，产物位于 `build/AGYClipboard.app`（支持 `ARCHS=arm64 ./build.sh` 仅编译单架构）。
+- 仅编译不安装：运行 `./build.sh`，产物位于 `build/AGYClipboard.app`（支持 `ARCHS=x86_64 ./build.sh` 指定目标架构）。
 - 升级覆盖旧版：先从菜单栏 **退出快捷键助手**，再运行 `./install.sh --replace`（默认 `./install.sh` 遇到已有应用会拒绝覆盖以保护旧版）。
 - 运行单元测试：`bash tests/run_tests.sh`。
 
