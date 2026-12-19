@@ -8,6 +8,50 @@ enum PasteAction: Equatable {
     case empty
 }
 
+enum ShortcutCommand: Equatable {
+    case copy
+    case cut
+    case pasteCmdV
+    case pasteCtrlV
+}
+
+struct ModifierFlags: OptionSet, Equatable {
+    let rawValue: UInt64
+
+    static let command = ModifierFlags(rawValue: 1 << 0)
+    static let control = ModifierFlags(rawValue: 1 << 1)
+    static let option = ModifierFlags(rawValue: 1 << 2)
+    static let shift = ModifierFlags(rawValue: 1 << 3)
+}
+
+enum ShortcutKeyCode {
+    static let ansiC: Int64 = 8
+    static let ansiX: Int64 = 7
+    static let ansiV: Int64 = 9
+}
+
+/// Matches supported clipboard shortcuts using only the four primary modifier keys
+/// (Command, Control, Option, Shift) so Caps Lock, Fn, or remote-desktop auxiliary
+/// flags never break matching, while Shift+Cmd+V or Option+Cmd+C pass through untouched.
+func matchShortcut(
+    keyCode: Int64,
+    modifiers: ModifierFlags
+) -> ShortcutCommand? {
+    let primary = modifiers.intersection([.command, .control, .option, .shift])
+    switch (keyCode, primary) {
+    case (ShortcutKeyCode.ansiC, .command):
+        return .copy
+    case (ShortcutKeyCode.ansiX, .command):
+        return .cut
+    case (ShortcutKeyCode.ansiV, .command):
+        return .pasteCmdV
+    case (ShortcutKeyCode.ansiV, .control):
+        return .pasteCtrlV
+    default:
+        return nil
+    }
+}
+
 func normalizeLineEndings(_ text: String) -> String {
     text
         .replacingOccurrences(of: "\r\n", with: "\n")

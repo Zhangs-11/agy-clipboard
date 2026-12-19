@@ -178,6 +178,53 @@ enum ClipboardLogicTestRunner {
             "negative location returns nil safely"
         )
 
+        // 9. Session CGEventTap shortcut matching (physical keyboard + remote desktop tools)
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiC, modifiers: .command),
+            .copy,
+            "Cmd+C matches copy"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiX, modifiers: .command),
+            .cut,
+            "Cmd+X matches cut"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiV, modifiers: .command),
+            .pasteCmdV,
+            "Cmd+V matches pasteCmdV"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiV, modifiers: .control),
+            .pasteCtrlV,
+            "Control+V matches pasteCtrlV"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiV, modifiers: [.command, .shift]),
+            nil,
+            "Shift+Cmd+V passes through untouched"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiC, modifiers: [.command, .option]),
+            nil,
+            "Option+Cmd+C passes through untouched"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiV, modifiers: [.command, .control]),
+            nil,
+            "Control+Cmd+V passes through untouched"
+        )
+        expectEqual(
+            matchShortcut(keyCode: ShortcutKeyCode.ansiV, modifiers: ModifierFlags(rawValue: ModifierFlags.command.rawValue | (1 << 16))),
+            .pasteCmdV,
+            "auxiliary non-primary modifier flags (e.g. remote desktop / CapsLock) do not break Cmd+V"
+        )
+        expectEqual(
+            matchShortcut(keyCode: 0, modifiers: .command),
+            nil,
+            "Cmd+A is not intercepted"
+        )
+
         print("Summary: \(passedCount) passed, \(failedCount) failed")
         if failedCount > 0 {
             exit(1)
